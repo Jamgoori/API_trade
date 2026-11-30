@@ -208,7 +208,8 @@ class Runner:
             ratio = f" 롱숏 {c.ratio:.2f}" if c.ratio is not None else ""
             size = ""
             if c.passed:
-                size = " → 12%" if (c.ratio or 0) > st.full_size_ratio else " → 6%"
+                frac = self.settings.live_margin_fraction
+                size = f" → {frac if (c.ratio or 0) > st.full_size_ratio else frac * st.reduced_size_share:.0%}"
             lines.append(f"{'✅' if c.passed else '❌'} {c.symbol} {c.change:+.1%} 순위 {c.rank}{ratio}{size}"
                          + ("" if c.passed else f" ({c.reason})"))
         if close:
