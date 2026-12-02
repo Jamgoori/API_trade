@@ -842,3 +842,13 @@ def test_scan_command_previews_the_next_0900_pick(env):
     assert "09:10" in r.scan_text()
     from pumpfade.tgcmd import parse
     assert parse("스캔") == parse("/scan") == "scan"
+
+
+def test_network_failures_are_explained_and_recovery_is_announced():
+    from pumpfade.runner import failure_note, recovered_note
+
+    exc = RuntimeError("GET /fapi/v3/account?… HTTPSConnectionPool(host='fapi.binance.com', port=443): Max retries "
+                       "exceeded (Caused by NameResolutionError(... getaddrinfo failed))")
+    assert "인터넷이 끊긴" in failure_note(exc) and "손절·익절" in failure_note(exc)
+    assert failure_note(ValueError("bad number")) == "step failed: bad number"
+    assert "12분 동안 24번 실패" in recovered_note(1_763_400_000.0, 1_763_400_000.0 + 720, 24)

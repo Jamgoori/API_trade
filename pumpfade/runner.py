@@ -51,6 +51,22 @@ def pause_note(last_s: float, now_s: float) -> str | None:
             "check the power settings (sleep never, lid closes → do nothing)")
 
 
+def failure_note(exc: Exception) -> str:
+    """The step-failed alert; connection problems get a plain explanation."""
+    text = str(exc)
+    if any(k in text for k in ("NameResolution", "getaddrinfo", "Max retries", "ConnectionError", "timed out",
+                               "Connection aborted", "Network is unreachable")):
+        return (f"step failed: {text[:300]}\n"
+                "👉 이 컴퓨터의 인터넷이 끊긴 것 같아요(와이파이/공유기/DNS). 봇은 30초마다 다시 시도하고, "
+                "다시 연결되면 알려줘요. 열린 포지션의 손절·익절 주문은 바이낸스에 걸려 있어서 그대로 작동해요.")
+    return f"step failed: {text}"
+
+
+def recovered_note(first_fail_s: float, now_s: float, fails: int) -> str:
+    a = datetime.fromtimestamp(first_fail_s, KST).strftime("%m-%d %H:%M")
+    return f"✅ 다시 연결됐어요: {a} KST부터 {(now_s - first_fail_s) / 60:.0f}분 동안 {fails}번 실패"
+
+
 def kst(day: int) -> str:
     """The KST date on which the UTC day `day` closes (its 00:00 UTC close is 09:00 KST the next day)."""
     return datetime.fromtimestamp((day + 1) * DAY_MS / 1000, KST).strftime("%Y-%m-%d")
@@ -230,7 +246,7 @@ class Runner:
             self.notifier.send("LIVE bot started\n" + self.engine.report())
         else:
             self.notifier.send(f"paper bot started, books: {', '.join(b.name for b in self.settings.books)}")
-        last, pending = time.time(), None
+        last, pending, first_fail, fails = time.time(), None, None, 0
         while True:
             pending = pause_note(last, time.time()) or pending
             try:
@@ -238,8 +254,12 @@ class Runner:
                 if pending:  # sent once a step works, i.e. once the network is back after waking up
                     self.notifier.send(pending, level="warning")
                     pending = None
+                if first_fail is not None:
+                    self.notifier.send(recovered_note(first_fail, time.time(), fails), level="info")
+                    first_fail, fails = None, 0
             except Exception as exc:
                 log.exception("step failed")
-                self.notifier.send(f"step failed: {exc}", level="error", key="step", throttle_s=3600)
+                first_fail, fails = first_fail or time.time(), fails + 1
+                self.notifier.send(failure_note(exc), level="error", key="step", throttle_s=3600)
             last = time.time()
             time.sleep(interval_s)
