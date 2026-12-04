@@ -260,25 +260,39 @@ def watcher_setup(tmp_path, onboard_days_ago=100, krw_price=1400.0):
     return fut, store, up, w, eng
 
 
-def test_listing_of_an_existing_perp_is_scheduled_an_hour_after_the_listing_hour(tmp_path):
+def test_listing_of_an_existing_perp_is_scheduled_30_minutes_into_the_listing_hour(tmp_path):
     fut, store, up, w, eng = watcher_setup(tmp_path)
     w.poll()                                   # first poll only seeds the known markets
     assert store.listings() == []
-    start = ENTRY + 2 * HOUR_MS + 25 * MIN     # trading opens at 02:25 UTC
+    start = ENTRY + 2 * HOUR_MS + 4 * MIN      # trading opens at 02:04 UTC
     up.m.add("TGT")
     up.first = (start, 1400.0)                 # 1400 KRW for a $1 coin: same coin
-    fut.now = start + 5 * MIN
+    fut.now = start + MIN
     w._last_poll.clear()
     w.poll()
     row = store.listing("upbit", "TGT")
     assert row["status"] == "scheduled" and row["perp"] == "TGTUSDT"
-    assert row["entry_ms"] == ENTRY + 3 * HOUR_MS
+    assert row["entry_ms"] == ENTRY + 2 * HOUR_MS + 30 * MIN
     assert w.due(fut.now) == []
     fut.now = row["entry_ms"] + MIN
     assert [r["base"] for r in w.due(fut.now)] == ["TGT"]
     eng.open_listing("TGTUSDT", "upbit", row["entry_ms"])
     leg = store.legs()[0]
     assert leg.sleeve == "listing" and leg.status == "open" and leg.stop_px == pytest.approx(leg.entry_px * 1.15)
+
+
+def test_listing_that_opens_after_half_past_is_shorted_at_once(tmp_path):
+    fut, store, up, w, eng = watcher_setup(tmp_path)
+    w.poll()
+    start = ENTRY + 2 * HOUR_MS + 40 * MIN     # trading opens at 02:40 UTC, after the :30 entry
+    up.m.add("TGT")
+    up.first = (start, 1400.0)
+    fut.now = start + MIN + 20_000             # seen at 02:41:20
+    w._last_poll.clear()
+    w.poll()
+    row = store.listing("upbit", "TGT")
+    assert row["entry_ms"] == start + MIN      # the current minute, not the past :30
+    assert [r["base"] for r in w.due(fut.now)] == ["TGT"]
 
 
 def test_new_tokens_and_ticker_clashes_are_skipped(tmp_path):

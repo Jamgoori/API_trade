@@ -2,7 +2,8 @@
 
 Every poll compares the markets of Upbit KRW, Bithumb KRW and Binance spot USDT with what was seen before.
 A new market for a coin whose Binance USDT perp has traded for 30+ days becomes a listing event; once the market
-has its first trade, a short on the perp is scheduled for the start of the listing hour plus one hour.
+has its first trade, a short on the perp is scheduled for the start of the listing hour plus 30 minutes, or at once
+when the market opens (or is seen) later than that.
 The first poll only records the markets that already exist.
 """
 
@@ -160,7 +161,8 @@ class ListingWatcher:
             row.update(status="skipped", reason=mismatch)
             self.store.save_listing(row)
             return
-        row["entry_ms"] = start // HOUR_MS * HOUR_MS + self.st.listing_entry_delay_hours * HOUR_MS
+        planned = start // HOUR_MS * HOUR_MS + self.st.listing_entry_delay_minutes * MIN_MS
+        row["entry_ms"] = max(planned, now // MIN_MS * MIN_MS)  # opened (or seen) after :30: short right away
         row["status"] = "scheduled"
         self.store.save_listing(row)
         self.notify(f"listing: {row['base']} opened on {row['venue']}; short {row['perp']} scheduled at "

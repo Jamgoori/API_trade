@@ -34,9 +34,10 @@ def offset_returns(syms, lst, offsets=OFFSETS):
     stop_ret = lambda: (1 - 1.15 * (1 + g.STOP_SLIP)) - g.FEE - g.FEE * 1.15 * (1 + g.STOP_SLIP)
     tp_ret = lambda: 0.15 - g.FEE - g.MAKER * 0.85
     res = {}
-    for k in offsets:
+    for key in offsets:
         rows, pre = [], []
-        for r in lst.itertuples():
+        for i, r in enumerate(lst.itertuples()):
+            k = int(key[i]) if isinstance(key, tuple) else key   # a tuple gives each listing its own offset
             t = int(r.h0) * 3_600_000 + k * 60_000
             b = bars(r.sym, t)
             if b is None or t not in b.index:
@@ -53,6 +54,8 @@ def offset_returns(syms, lst, offsets=OFFSETS):
             else:
                 pre.append(np.nan)
             rows.append({"sym": r.sym, "entry_h": (t if k % 60 == 0 else nxt) // 3_600_000, "entry_px": px, "day": r.day})
+            if k < 0:
+                rows[-1] = None; pre[-1] = np.nan
         idx = [i for i, x in enumerate(rows) if x is not None]
         frame = pd.DataFrame([rows[i] for i in idx])
         ret = np.full(len(lst), np.nan)
@@ -60,7 +63,7 @@ def offset_returns(syms, lst, offsets=OFFSETS):
         ret[idx] = rr
         pre = np.array(pre)
         ret = np.where(~np.isnan(pre), pre, ret)
-        res[k] = ret
+        res[key] = ret
     return res, cache
 
 
