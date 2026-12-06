@@ -26,6 +26,7 @@ from wick_filter import day_shape
 
 LAST = sys.argv[1] if len(sys.argv) > 1 else "2026-12-04"
 START_EQUITY = float(sys.argv[2]) if len(sys.argv) > 2 else 15_000.0
+LISTING_DELAY_MIN = int(sys.argv[3]) if len(sys.argv) > 3 else 30   # 60 = the rule before 2026-12-05
 FIRST_SIGNAL = "2026-11-16"            # entry 2026-11-17 00:00 UTC (09:00 KST)
 # first trade on the venue, UTC minute (results of the KRW/spot market scan; KNTQ, SANC, RITUAL, MEME2 have no
 # Binance perp 30+ days old)
@@ -33,6 +34,8 @@ LISTINGS = [("ONUSDT", "2026-11-24 05:05", "upbit"), ("ONUSDT", "2026-11-24 06:0
             ("SQDUSDT", "2026-11-24 14:05", "bithumb"), ("BTWUSDT", "2026-11-27 13:05", "bithumb"),
             ("BLESSUSDT", "2026-12-02 09:05", "bithumb"), ("MONUSDT", "2026-12-02 10:00", "binance_spot"),
             ("FIGHTUSDT", "2026-12-03 05:05", "bithumb"), ("STABLEUSDT", "2026-12-04 06:05", "upbit")]
+# the live account shorted these, so their real funding passed the floor even where the estimate says otherwise
+FUNDING_PASSED = {("VANAUSDT", "2026-12-01")}
 
 
 def add_funding(syms, names, last_day):
@@ -74,7 +77,9 @@ def run(slip):
     add_funding(syms, set(sig.sym) | {x[0] for x in LISTINGS}, LAST)
     sig["retrace"] = [day_shape(syms[r.sym], r.day)[1] for r in sig.itertuples()]
     sig["fund"] = [funding_at_entry(syms[r.sym], (r.day + 1) * H_DAY)[0] for r in sig.itertuples()]
-    sig["skipf"] = [skip_rule(*funding_at_entry(syms[r.sym], (r.day + 1) * H_DAY)) for r in sig.itertuples()]
+    sig["skipf"] = [skip_rule(*funding_at_entry(syms[r.sym], (r.day + 1) * H_DAY))
+                    and (r.sym, pd.Timestamp((r.day + 1) * 86400, unit="s").strftime("%Y-%m-%d")) not in FUNDING_PASSED
+                    for r in sig.itertuples()]
     allsig = sig.copy()
     sig = sig[(sig.ls > 1.5) & (sig.ls <= 3.0) & (sig.majors <= 0.07) & (sig.majors >= -0.03) & (sig.retrace <= 0.30)
               & ~sig.skipf].reset_index(drop=True)
@@ -86,7 +91,7 @@ def run(slip):
     lrows, patch = [], {}
     for sym, start, venue in LISTINGS:
         t0 = pd.Timestamp(start, tz="UTC")
-        entry = max(t0.floor("h") + pd.Timedelta(minutes=30), t0 + pd.Timedelta(minutes=1))
+        entry = max(t0.floor("h") + pd.Timedelta(minutes=LISTING_DELAY_MIN), t0 + pd.Timedelta(minutes=1))
         ms = int(entry.timestamp() * 1000)
         b = minute_bars(sym, ms)
         if b is None or ms not in b.index:
