@@ -1,4 +1,5 @@
-"""Live execution of research/STRATEGY.md on a Binance USD-M account (one-way mode, USDT, isolated 1x).
+"""Live execution of research/STRATEGY.md on a Binance USD-M account (one-way mode, 1x: isolated margin in
+Single-Asset mode, cross margin in Multi-Assets mode, where BFUSD and the like count as margin).
 
 Each signal becomes one position tracked in the `live_positions` table and driven by `tick()`, which only relies
 on what the exchange reports (order status by client id, position amounts, fills). That makes it restart-safe:
@@ -26,7 +27,7 @@ from decimal import Decimal
 from .config import Settings
 from .signals import DAY_MS, HOUR_MS, Candidate
 from .store import Store
-from .trader import avg_fill_price, fmt
+from .trader import avg_fill_price, collateral, fmt
 
 log = logging.getLogger(__name__)
 MIN_MS = 60_000
@@ -138,7 +139,16 @@ class LiveEngine:
     def risk_state(self) -> dict:
         """Current margin fraction and whether new entries are allowed (updates the equity peak)."""
         eq = self.equity()
-        peak = max(self.store.get("live_peak") or eq, eq)
+        stored = self.store.get("live_peak")
+        reduced = bool(self.store.get("live_reduced"))
+        if eq < max(1.0, 0.01 * (stored or 0)):
+            # the money was moved out (Earn, spot, ...), not lost: pause entries until it is back, keep the peak
+            self.notify("the futures wallet is empty: no new entries until money is back in it", level="warning",
+                        key="live-empty-wallet", throttle_s=6 * 3600)
+            return {"equity": eq, "peak": stored or 0.0, "dd": 0.0, "halted": self.store.get("live_halted")
+                    or "the futures wallet is empty",
+                    "fraction": self.settings.live_margin_fraction * (2 / 3 if reduced else 1)}
+        peak = max(stored or eq, eq)
         self.store.put("live_peak", peak)
         dd = eq / peak - 1
         base = self.settings.live_margin_fraction
@@ -162,6 +172,21 @@ class LiveEngine:
             self.notify(f"NEW ENTRIES STOPPED: {halted}. Check the bot, then run `pumpfade live --resume`.",
                         level="critical")
         return {"equity": eq, "peak": peak, "dd": dd, "fraction": base * (2 / 3 if reduced else 1), "halted": halted}
+
+    def collateral(self) -> dict[str, float]:
+        """Futures wallet balance per asset, e.g. {"BFUSD": 14600.0, "USDT": 400.0}."""
+        return collateral(self._account())
+
+    def check_usdt_buffer(self) -> None:
+        """With BFUSD (or any non-USDT) margin, losses, fees and funding still come out of USDT, which may go
+        negative; past Binance's auto-exchange threshold (about -5,000 USDT) the collateral is converted at market.
+        Warn at most daily once USDT is below `live_usdt_floor`."""
+        coll = self.collateral()
+        usdt = coll.get("USDT", 0.0)
+        if any(a != "USDT" for a in coll) and usdt < self.settings.live_usdt_floor:
+            self.notify(f"USDT {usdt:,.2f}: 약 −5,000 아래로 가면 바이낸스가 BFUSD 같은 담보를 시장가로 자동 환전해요. "
+                        f"그 전에 BFUSD 일부를 USDT로 바꿔두세요", level="warning",
+                        key="live-usdt-buffer", throttle_s=86_400)
 
     def _can_open(self, symbol: str, day: int, label: str, scale: float = 1.0) -> tuple[float, str]:
         """(margin, "") or (0, reason). `scale` shrinks the normal size (e.g. 0.5 for a weaker signal)."""
@@ -355,6 +380,10 @@ class LiveEngine:
         now = self.clock()
         active = self.book.all(ACTIVE)
         positions = self._positions(fresh=True)
+        try:
+            self.check_usdt_buffer()
+        except Exception:
+            log.exception("USDT buffer check failed")
         tracked = {p.symbol for p in active}
         unknown = sorted(set(positions) - tracked)
         if unknown and self.store.get("live_unknown") != unknown:

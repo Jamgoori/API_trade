@@ -66,6 +66,7 @@ class Settings:
     live_margin_fraction: float = 0.05   # stage 1 of STRATEGY.md; raise to 0.12 once the stage-1 checks pass
     live_reduce_drawdown: float = 0.25   # below this drawdown from the equity peak, size drops to two thirds
     live_halt_drawdown: float = 0.35     # below this, new entries stop until `pumpfade live --resume`
+    live_usdt_floor: float = -3000.0     # with BFUSD etc. as margin: warn below this USDT balance (Binance auto-converts at about -5,000)
     telegram_token: str | None = field(default=None, repr=False)
     telegram_chat: str | None = None
     heartbeat_url: str | None = field(default=None, repr=False)  # pinged every 5 min (e.g. healthchecks.io)

@@ -32,6 +32,8 @@ class FakeExchange:
         self.extra_positions: dict[str, float] = {}
         self.prepared = []
         self.query_has_avg = True
+        self.multi = False      # Multi-Assets mode
+        self.assets: dict[str, float] = {}   # futures wallet per asset, when a test needs it
         # what the selftest needs besides the bot's calls
         self.base_url, self.offset_ms, self.spot_http = "fake", 0, None
 
@@ -92,13 +94,18 @@ class FakeExchange:
         unreal = (self.entry - self.px) * -self.pos if self.pos else 0.0
         positions = [{"symbol": SYM, "positionAmt": str(self.pos)}] if self.pos else []
         positions += [{"symbol": s, "positionAmt": str(a)} for s, a in self.extra_positions.items()]
-        return {"totalMarginBalance": str(self.cash + unreal), "positions": positions}
+        return {"totalMarginBalance": str(self.cash + unreal), "positions": positions,
+                "assets": [{"asset": a, "walletBalance": str(v)} for a, v in self.assets.items()]}
+
+    def multi_assets(self):
+        return self.multi
 
     def filters(self, symbol):
         return Filters(Decimal("0.0001"), Decimal("1"), Decimal("1"), Decimal("5"))
 
     def prepare_symbol(self, symbol, leverage=1):
         self.prepared.append((symbol, leverage))
+        return "CROSSED" if self.multi else "ISOLATED"
 
     def book_top(self, symbol):
         return self.px * 0.999, self.px * 1.001
@@ -852,3 +859,86 @@ def test_network_failures_are_explained_and_recovery_is_announced():
     assert "인터넷이 끊긴" in failure_note(exc) and "손절·익절" in failure_note(exc)
     assert failure_note(ValueError("bad number")) == "step failed: bad number"
     assert "12분 동안 24번 실패" in recovered_note(1_763_400_000.0, 1_763_400_000.0 + 720, 24)
+
+
+def test_margin_type_follows_the_asset_mode():
+    from hedgebot.venues.base import VenueError
+    from pumpfade.trader import NO_NEED_MARGIN_TYPE, BinanceTrader
+
+    t = BinanceTrader("k" * 64, "s" * 64, "https://127.0.0.1:9")
+    calls, mode = [], {"multiAssetsMargin": False}
+
+    def signed(method, path, params=None, **kw):
+        calls.append((method, path, dict(params or {})))
+        if path == "/fapi/v1/multiAssetsMargin":
+            return mode
+        if path == "/fapi/v1/marginType":
+            exc = VenueError("no need to change margin type")
+            exc.code = NO_NEED_MARGIN_TYPE
+            raise exc
+        return {}
+
+    t.signed = signed
+    assert t.prepare_symbol(SYM, 1) == "ISOLATED"
+    assert calls[1] == ("POST", "/fapi/v1/marginType", {"symbol": SYM, "marginType": "ISOLATED"})
+    assert calls[2] == ("POST", "/fapi/v1/leverage", {"symbol": SYM, "leverage": 1})
+    mode["multiAssetsMargin"] = True
+    t._multi = None                       # the cache would otherwise hold the old mode for 10 minutes
+    calls.clear()
+    assert t.prepare_symbol(SYM, 1) == "CROSSED"   # Multi-Assets mode has no isolated margin
+    assert ("POST", "/fapi/v1/marginType", {"symbol": SYM, "marginType": "CROSSED"}) in calls
+    calls.clear()
+    t.prepare_symbol(SYM, 1)
+    assert not any(c[1] == "/fapi/v1/multiAssetsMargin" for c in calls)   # cached
+
+
+def test_an_empty_futures_wallet_pauses_entries_without_a_sticky_halt(env):
+    ex, store, eng, msgs = env
+    ex.cash = 0.0                          # everything moved to Earn before the bot ever saw a peak
+    rs = eng.risk_state()
+    assert rs["halted"] == "the futures wallet is empty" and store.get("live_halted") is None
+    assert eng.open_signals([cand()], DAY) == [f"{SYM}: skipped, halted: the futures wallet is empty"]
+    ex.cash, ex.now = 10_000.0, ex.now + 30_000   # past the 20s account cache
+    assert eng.risk_state()["halted"] is None
+    ex.cash, ex.now = 0.0, ex.now + 30_000   # moved out again after a peak of 10k: still not a -100% drawdown
+    assert eng.risk_state()["halted"] == "the futures wallet is empty" and store.get("live_halted") is None
+    ex.cash, ex.now = 10_000.0, ex.now + 30_000   # past the 20s account cache
+    rs = eng.risk_state()
+    assert rs["halted"] is None and rs["peak"] == 10_000.0
+    assert any("futures wallet is empty" in m for m in msgs)
+
+
+def test_deep_negative_usdt_next_to_bfusd_is_warned_and_shown(env):
+    from pumpfade.runner import Runner
+
+    ex, store, eng, msgs = env
+    ex.multi = True
+    ex.assets = {"BFUSD": 10_000.0}        # no USDT at all is fine
+    eng.tick()
+    assert not any("자동 환전" in m for m in msgs)
+    r = Runner(eng.settings, client=FakePublic(), store=store, notifier=type("N", (), {"send": lambda *a, **k: None})(),
+               clock=lambda: ex.now, trader=ex)
+    r.engine = eng
+    assert "담보: BFUSD 10,000.00" in r.status_text() and "⚠" not in r.status_text()
+    ex.assets = {"BFUSD": 10_000.0, "USDT": -1_200.0}   # losses so far: still far from auto-exchange
+    ex.now += 30_000
+    eng.tick()
+    assert not any("자동 환전" in m for m in msgs)
+    ex.assets = {"BFUSD": 10_000.0, "USDT": -3_500.0}
+    ex.now += 30_000
+    eng.tick()
+    assert any("USDT -3,500.00" in m and "자동 환전" in m for m in msgs)
+    assert "담보: BFUSD 10,000.00 · USDT -3,500.00 ⚠" in r.status_text()
+
+
+def test_selftest_reports_the_asset_mode_and_the_collateral():
+    from pumpfade.selftest import run
+
+    ex = FakeExchange()
+    ex.multi = True
+    ex.assets = {"BFUSD": 9_950.0, "USDT": -3_200.0}
+    lines = []
+    assert run(ex, SYM, fill=True, out=lines.append), "\n".join(lines)
+    text = "\n".join(lines)
+    assert "OK   asset mode: Multi-Assets" in text and "OK   margin type, 1x: CROSSED" in text
+    assert "WARN USDT is -3,200.00" in text and "BFUSD 9,950.00" in text

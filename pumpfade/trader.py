@@ -86,6 +86,16 @@ def fmt(x: Decimal | float) -> str:
     return s
 
 
+def collateral(account: dict) -> dict[str, float]:
+    """Wallet balance per asset in the futures wallet, non-zero only, e.g. {"USDT": 400.0, "BFUSD": 14600.0}."""
+    out = {}
+    for a in account.get("assets", []):
+        bal = float(a.get("walletBalance") or 0)
+        if bal:
+            out[a["asset"]] = bal
+    return out
+
+
 class BinanceTrader:
     def __init__(self, api_key: str, api_secret: str, base_url: str = MAINNET, *, recv_window: int = 5000,
                  spot_url: str | None = None):
@@ -104,6 +114,8 @@ class BinanceTrader:
         self.offset_ms = 0
         self._filters: dict[str, Filters] = {}
         self._filters_ms = 0
+        self._multi: bool | None = None
+        self._multi_ts = 0.0
 
     # ------------------------------------------------------------------ plumbing
 
@@ -186,14 +198,24 @@ class BinanceTrader:
             self._filters_ms = time.time()
         return self._filters[symbol]
 
-    def prepare_symbol(self, symbol: str, leverage: int = 1) -> None:
-        """Isolated margin and the given leverage (only possible while the symbol has no position or orders)."""
+    def multi_assets(self) -> bool:
+        """Whether Multi-Assets mode is on (cached for 10 minutes). That mode only has cross margin."""
+        if self._multi is None or time.time() - self._multi_ts > 600:
+            self._multi = bool(self.signed("GET", "/fapi/v1/multiAssetsMargin")["multiAssetsMargin"])
+            self._multi_ts = time.time()
+        return self._multi
+
+    def prepare_symbol(self, symbol: str, leverage: int = 1) -> str:
+        """The given leverage, isolated in Single-Asset mode and cross in Multi-Assets mode (where isolated does not
+        exist). Only possible while the symbol has no position or orders. Returns the margin type."""
+        margin_type = "CROSSED" if self.multi_assets() else "ISOLATED"
         try:
-            self.signed("POST", "/fapi/v1/marginType", {"symbol": symbol, "marginType": "ISOLATED"})
+            self.signed("POST", "/fapi/v1/marginType", {"symbol": symbol, "marginType": margin_type})
         except VenueError as exc:
             if self.code_of(exc) != NO_NEED_MARGIN_TYPE:
                 raise
         self.signed("POST", "/fapi/v1/leverage", {"symbol": symbol, "leverage": leverage})
+        return margin_type
 
     def book_top(self, symbol: str) -> tuple[float, float]:
         body = self._public("/fapi/v1/depth", {"symbol": symbol, "limit": 5}, weight=2)

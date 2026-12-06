@@ -195,6 +195,11 @@ class Runner:
             rs = self.engine.risk_state()
             lines.insert(0, f"equity ${rs['equity']:,.2f} ({rs['dd']:+.1%} from peak), size {rs['fraction']:.1%}"
                          + (f", NEW ENTRIES STOPPED: {rs['halted']}" if rs["halted"] else ""))
+            coll = self.engine.collateral()
+            if any(a != "USDT" for a in coll):
+                usdt = coll.get("USDT", 0.0)
+                lines.insert(1, "담보: " + " · ".join(f"{a} {v:,.2f}" for a, v in sorted(coll.items(), key=lambda kv: -kv[1]))
+                             + ("" if usdt >= self.settings.live_usdt_floor else " ⚠ USDT 마이너스 큼, 자동 환전 전에 BFUSD 일부를 USDT로"))
             active = self.engine.book.all(ACTIVE)
             for p in active:
                 left = f", closes in {(p.deadline_ms - now) / HOUR_MS:.0f}h" if p.deadline_ms else ""

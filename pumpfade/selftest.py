@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 
-from .trader import BinanceTrader, avg_fill_price
+from .trader import BinanceTrader, avg_fill_price, collateral
 
 
 def diagnose(trader, equity: float | None, out=print) -> bool:
@@ -105,9 +105,19 @@ def run(trader: BinanceTrader, symbol: str, fill: bool, out=print, close_leftove
 
     def read_equity():
         nonlocal equity
-        equity = float(trader.account()["totalMarginBalance"])
-        return f"equity {equity:,.2f} USDT"
+        acct = trader.account()
+        equity = float(acct["totalMarginBalance"])
+        coll = collateral(acct)
+        if not any(a != "USDT" for a in coll):
+            return f"equity {equity:,.2f} USDT"
+        usdt = coll.get("USDT", 0.0)
+        if usdt < -3000:
+            out(f"  WARN USDT is {usdt:,.2f}: losses, fees and funding come out of USDT, and at about -5,000 Binance "
+                f"auto-converts the other collateral at market; convert some of it to USDT first")
+        return f"equity ${equity:,.2f} (" + ", ".join(f"{a} {v:,.2f}" for a, v in coll.items()) + ")"
 
+    step("asset mode", lambda: "Multi-Assets (cross margin; BFUSD etc. count as margin)" if trader.multi_assets()
+         else "Single-Asset (isolated margin, only USDT counts)")
     step("futures wallet", read_equity)
     if not diagnose(trader, equity, out):
         out("SOMETHING FAILED: fix the items above, then run the selftest again (no orders were sent)")
@@ -126,7 +136,7 @@ def run(trader: BinanceTrader, symbol: str, fill: bool, out=print, close_leftove
             out(f"  FAIL a {symbol} position ({before}) is already open, probably left by an earlier selftest. "
                 f"Close it in the Binance app, or run the selftest again with --close-leftover")
             return False
-    step("isolated margin, 1x", lambda: trader.prepare_symbol(symbol, 1))
+    step("margin type, 1x", lambda: trader.prepare_symbol(symbol, 1))
     bid, ask = trader.book_top(symbol)
     qty = f.qty(max(float(f.min_notional) * 1.2 / bid, float(f.min_qty)))
     if f.qty(float(qty)) < f.min_qty:
