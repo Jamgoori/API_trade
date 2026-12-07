@@ -942,3 +942,25 @@ def test_selftest_reports_the_asset_mode_and_the_collateral():
     text = "\n".join(lines)
     assert "OK   asset mode: Multi-Assets" in text and "OK   margin type, 1x: CROSSED" in text
     assert "WARN USDT is -3,200.00" in text and "BFUSD 9,950.00" in text
+
+
+def test_selftest_orders_clear_the_minimum_notional_after_rounding():
+    """BTC near $48k with a 0.001 step and a $50 minimum: 0.001 BTC is only ~$48, so the test size must round up."""
+    from pumpfade.selftest import run
+
+    class BtcLike(FakeExchange):
+        def filters(self, symbol):
+            return Filters(Decimal("0.10"), Decimal("0.001"), Decimal("0.001"), Decimal("50"))
+
+        def new_order(self, **p):
+            px = float(p.get("price") or self.px)
+            if p.get("reduceOnly") != "true" and float(p["quantity"]) * px < 50:
+                raise RuntimeError("POST /fapi/v1/order: HTTP 400 {'code': -4164, 'msg': \"Order's notional must be "
+                                   "no smaller than 50 (unless you choose reduce only).\"}")
+            return super().new_order(**p)
+
+    ex = BtcLike()
+    ex.px = 48_087.0
+    lines = []
+    assert run(ex, SYM, fill=True, out=lines.append), "\n".join(lines)
+    assert ex.pos == 0

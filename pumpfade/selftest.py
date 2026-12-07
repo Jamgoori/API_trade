@@ -8,6 +8,7 @@ closePosition STOP_MARKET / TAKE_PROFIT_MARKET algo orders the bot uses, then cl
 from __future__ import annotations
 
 import time
+from decimal import ROUND_UP, Decimal
 
 from .trader import BinanceTrader, avg_fill_price, collateral
 
@@ -59,6 +60,16 @@ def expect_algos(trader, symbol: str, n: int) -> str:
     if len(rows) != n:
         raise AssertionError(f"expected {n} open conditional orders, found {len(rows)}: {str(rows)[:300]}")
     return f"{n} open"
+
+
+def probe_qty(f, bid: float) -> Decimal:
+    """The smallest size whose value at the bid clears the exchange minimum by 20%, rounded UP to the step.
+
+    Rounding down could undo the margin: BTC near $48k with a 0.001 step and a $50 minimum gives 0.001 BTC = $48,
+    which Binance rejects (-4164) for the test orders placed at or below the bid.
+    """
+    want = max(Decimal(str(float(f.min_notional) * 1.2 / bid)), f.min_qty)
+    return ((want / f.step).quantize(Decimal(1), rounding=ROUND_UP) * f.step).normalize()
 
 
 def close_position(trader, symbol: str, out=print) -> float:
@@ -138,9 +149,7 @@ def run(trader: BinanceTrader, symbol: str, fill: bool, out=print, close_leftove
             return False
     step("margin type, 1x", lambda: trader.prepare_symbol(symbol, 1))
     bid, ask = trader.book_top(symbol)
-    qty = f.qty(max(float(f.min_notional) * 1.2 / bid, float(f.min_qty)))
-    if f.qty(float(qty)) < f.min_qty:
-        qty = f.min_qty
+    qty = probe_qty(f, bid)
     tag = int(time.time()) % 100000
     far = f.price(ask * 1.03, up=True)
     step(f"place far limit sell {qty} @ {far}", lambda: trader.new_order(
