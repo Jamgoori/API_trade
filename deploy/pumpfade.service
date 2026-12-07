@@ -14,6 +14,10 @@ ExecStart=@REPO@/.venv-pumpfade/bin/python -m pumpfade paper
 Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=30
+# 웹 서버 같은 다른 서비스와 한 서버를 나눠 쓸 때: 메모리가 새도 이 봇만 재시작되고
+# (재시작해도 DB 로 이어서 돌아요), 웹 빌드로 CPU 가 바빠도 09:00·10:00 주문이 밀리지 않게 CPU 몫을 먼저 받아요
+MemoryMax=1G
+CPUWeight=500
 # 하드닝: 권한 상승 금지, 시스템 폴더 읽기 전용, 새로 만드는 파일(DB 등)은 본인만 읽기
 NoNewPrivileges=true
 PrivateTmp=true

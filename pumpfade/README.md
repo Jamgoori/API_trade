@@ -53,6 +53,8 @@ python -m pumpfade paper
 
 ### VPS에서 (24시간)
 
+PC에서 돌리던 실거래 봇을 공모아 Lightsail 서버(서울)로 옮길 때는 [deploy/LIGHTSAIL.md](../deploy/LIGHTSAIL.md) 순서를 따르세요.
+
 ```bash
 bash deploy/install_pumpfade.sh
 ```

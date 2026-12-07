@@ -10,6 +10,7 @@ config.yaml
 
 # python
 .venv/
+.venv-pumpfade/
 __pycache__/
 *.pyc
 *.egg-info/
