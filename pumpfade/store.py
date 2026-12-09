@@ -66,8 +66,10 @@ class Store:
             CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
             CREATE TABLE IF NOT EXISTS listings (venue TEXT, base TEXT, perp TEXT, detected_ms INTEGER,
                                                  start_ms INTEGER, entry_ms INTEGER, status TEXT, reason TEXT,
-                                                 PRIMARY KEY (venue, base));
+                                                 premium REAL, PRIMARY KEY (venue, base));
         """)
+        if "premium" not in {r["name"] for r in self.db.execute("PRAGMA table_info(listings)").fetchall()}:
+            self.db.execute("ALTER TABLE listings ADD COLUMN premium REAL")
         have = {r["name"] for r in self.db.execute("PRAGMA table_info(legs)").fetchall()}
         for name in LEG_FIELDS:
             if name not in have:  # databases created by an older version
@@ -150,7 +152,7 @@ class Store:
         return dict(row) if row else None
 
     def save_listing(self, row: dict) -> None:
-        cols = ["venue", "base", "perp", "detected_ms", "start_ms", "entry_ms", "status", "reason"]
+        cols = ["venue", "base", "perp", "detected_ms", "start_ms", "entry_ms", "status", "reason", "premium"]
         self.db.execute(f"INSERT OR REPLACE INTO listings ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
                         [row.get(c) for c in cols])
         self.db.commit()

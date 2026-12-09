@@ -146,7 +146,7 @@ class Runner:
                 self.watcher.poll()
                 for row in self.watcher.due(now):
                     if now - row["entry_ms"] <= LATE_MS:
-                        notes = self.engine.open_listing(row["perp"], row["venue"], row["entry_ms"])
+                        notes = self.engine.open_listing(row["perp"], row["venue"], row["entry_ms"], row.get("premium"))
                         row["status"] = "entered"
                         self.notifier.send("\n".join([f"listing short {row['perp']} ({row['venue']})"] + notes))
                     else:
@@ -236,7 +236,9 @@ class Runner:
         if close:
             lines.append("근접: " + ", ".join(f"{s} {chg:+.1%}" for s, chg in close[:8]))
         for row in self.store.listings("scheduled"):
-            lines.append(f"상장빔 예정: {row['perp']} ({row['venue']}) {time.strftime('%m-%d %H:%M', time.gmtime(row['entry_ms'] / 1000 + 9 * 3600))} KST")
+            prem = row.get("premium")
+            lines.append(f"상장빔 예정: {row['perp']} ({row['venue']}) {time.strftime('%m-%d %H:%M', time.gmtime(row['entry_ms'] / 1000 + 9 * 3600))} KST"
+                         + (f" 김프 {prem:+.0%}" if prem is not None else ""))
         return "\n".join(lines)
 
     def report(self) -> str:

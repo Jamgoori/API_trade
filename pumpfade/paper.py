@@ -77,7 +77,7 @@ class PaperEngine:
                 notes.append(f"{spec.name}: short {c.symbol} margin ${margin:,.0f}")
         return notes
 
-    def open_listing(self, symbol: str, venue: str, entry_ms: int) -> list[str]:
+    def open_listing(self, symbol: str, venue: str, entry_ms: int, premium: float | None = None) -> list[str]:
         """Rule 2: short the perp at market (IOC within the slippage cap) in every book that does not hold it."""
         now = self.clock()
         day = entry_ms // DAY_MS - 1
@@ -88,7 +88,7 @@ class PaperEngine:
                 self.store.log_skip(day, spec.name, symbol, f"listing on {venue}: already holding this coin")
                 continue
             equity = self.store.book_equity(spec.name, self.settings.start_equity)
-            margin = equity * self.settings.margin_fraction * self.st.listing_size_share
+            margin = equity * self.settings.margin_fraction * self.st.listing_scale(premium)
             if sum(lg.notional for lg in active) + margin > self.settings.max_margin_used * equity * (1 + 1e-9):
                 self.store.log_skip(day, spec.name, symbol, f"listing on {venue}: margin limit reached")
                 continue

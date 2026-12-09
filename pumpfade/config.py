@@ -44,7 +44,17 @@ class Strategy:
     listing_size_share: float = 19 / 12    # listing shorts take this multiple of the per-signal size: 12% -> 19% (README 52)
     reentry_cooldown_hours: int = 72     # no new short on a coin shorted (filled) within this many hours
     listing_max_detect_delay_hours: int = 3  # a listing first seen later than this after it opened is ignored
-    usdkrw_range: tuple[float, float] = (1100.0, 1800.0)  # sanity check that a KRW ticker is the same coin
+    usdkrw_range: tuple[float, float] = (1100.0, 1800.0)  # same-coin check when the KRW-USDT price is unavailable
+    # KRW listings by the kimchi premium at the first trade, KRW price / (perp USD price × KRW-USDT) − 1 (README 54-56)
+    listing_premium_range: tuple[float, float] = (-0.30, 0.30)  # skip outside (overheated, or a different coin)
+    listing_boost_premium: tuple[float, float] = (0.10, 0.30)   # inside this range the listing short is bigger ...
+    listing_boost: float = 1.5                                  # ... by this factor: 19% -> 28.5% (README 56)
+
+    def listing_scale(self, premium: float | None) -> float:
+        """Listing short size as a multiple of the per-signal size: 19/12, × 1.5 at a +10..30% kimchi premium."""
+        lo, hi = self.listing_boost_premium
+        boost = self.listing_boost if premium is not None and lo <= premium < hi else 1.0
+        return self.listing_size_share * boost
 
 
 @dataclass

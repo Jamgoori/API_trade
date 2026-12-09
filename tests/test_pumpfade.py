@@ -313,6 +313,82 @@ def test_new_tokens_and_ticker_clashes_are_skipped(tmp_path):
     assert "price mismatch" in store.listing("upbit", "TGT")["reason"]
 
 
+class KrwFakeVenue(FakeVenue):
+    def __init__(self, markets, usdt=1400.0):
+        super().__init__(markets)
+        self.usdt = usdt
+
+    def usdt_krw(self):
+        if self.usdt is None:
+            raise RuntimeError("upbit /v1/ticker: HTTP 500")
+        return self.usdt
+
+
+def kimchi_setup(tmp_path, usdt=1400.0):
+    fut, store, up, w, eng = watcher_setup(tmp_path)
+    msgs = []
+    up = KrwFakeVenue({"BTC"}, usdt)
+    w.venues = {"upbit": up}
+    w.notify = lambda m, **k: msgs.append(m)
+    w.poll()
+    return fut, store, up, w, eng, msgs
+
+
+def open_on_upbit(fut, up, w, krw):
+    up.m.add("TGT")
+    up.first = (fut.now, krw)
+    w._last_poll.clear()
+    w.poll()
+
+
+@pytest.mark.parametrize("krw, status, boost", [(1400 * 1.05, "scheduled", 1.0), (1400 * 1.20, "scheduled", 1.5),
+                                                 (1400 * 1.29, "scheduled", 1.5), (1400 * 1.45, "skipped", None),
+                                                 (1400 * 0.5, "skipped", None)])
+def test_krw_listings_are_sized_or_skipped_by_the_kimchi_premium(tmp_path, krw, status, boost):
+    """$1 coin, KRW-USDT 1,400: +5% normal size, +20% / +29% 1.5x, +45% overheated, −50% a different coin."""
+    fut, store, up, w, eng, msgs = kimchi_setup(tmp_path)
+    open_on_upbit(fut, up, w, krw)
+    row = store.listing("upbit", "TGT")
+    assert row["status"] == status
+    assert row["premium"] == pytest.approx(krw / 1400 - 1)
+    if status == "skipped":
+        assert ("kimchi premium +45%" if krw > 1400 else "price mismatch") in row["reason"]
+        assert "no short on TGTUSDT" in msgs[-1]
+        return
+    assert ("size x1.5" in msgs[-1]) == (boost == 1.5) and "kimchi premium" in msgs[-1]
+    fut.now = row["entry_ms"] + MIN
+    eng.open_listing("TGTUSDT", "upbit", row["entry_ms"], row["premium"])
+    leg = store.legs()[0]
+    assert leg.margin == pytest.approx(10_000 * 0.10 * 19 / 12 * boost)
+
+
+def test_without_a_krw_usdt_price_the_fixed_krw_per_usd_band_still_guards(tmp_path):
+    fut, store, up, w, eng, msgs = kimchi_setup(tmp_path, usdt=None)
+    open_on_upbit(fut, up, w, 1700.0)          # inside 1,100..1,800: shorted at the normal size, premium unknown
+    row = store.listing("upbit", "TGT")
+    assert row["status"] == "scheduled" and row["premium"] is None
+
+    fut, store, up, w, eng, msgs = kimchi_setup(tmp_path / "b", usdt=None)
+    open_on_upbit(fut, up, w, 2500.0)
+    assert "price mismatch" in store.listing("upbit", "TGT")["reason"]
+
+
+def test_an_old_listings_table_gets_the_premium_column(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.sqlite"
+    db = sqlite3.connect(str(path))
+    db.execute("CREATE TABLE listings (venue TEXT, base TEXT, perp TEXT, detected_ms INTEGER, start_ms INTEGER, "
+               "entry_ms INTEGER, status TEXT, reason TEXT, PRIMARY KEY (venue, base))")
+    db.execute("INSERT INTO listings VALUES ('upbit', 'IOTX', 'IOTXUSDT', 1, NULL, NULL, 'waiting', '')")
+    db.commit()
+    db.close()
+    store = Store(path)
+    assert store.listing("upbit", "IOTX")["status"] == "waiting" and store.listing("upbit", "IOTX")["premium"] is None
+    store.save_listing(store.listing("upbit", "IOTX") | {"status": "scheduled", "premium": 0.2})
+    assert store.listing("upbit", "IOTX")["premium"] == pytest.approx(0.2)
+
+
 def test_a_listing_stop_does_not_drop_the_coin(tmp_path):
     fut, store, up, w, eng = watcher_setup(tmp_path)
     eng.open_listing("TGTUSDT", "upbit", fut.now)

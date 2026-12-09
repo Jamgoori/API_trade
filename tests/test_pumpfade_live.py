@@ -355,6 +355,12 @@ def test_listing_shorts_take_19_percent_when_main_signals_take_12(env):
     assert eng2.book.all()[0].margin == pytest.approx(1_200.0)
 
 
+def test_listing_shorts_at_a_10_to_30_percent_kimchi_premium_take_one_and_a_half_times(env):
+    ex, store, eng, msgs = env
+    eng.open_listing(SYM, "upbit", ENTRY + 3 * HOUR_MS, premium=0.18)
+    assert eng.book.all()[0].margin == pytest.approx(1_900.0 * 1.5)
+
+
 def test_a_coin_shorted_in_the_last_three_days_is_not_shorted_again(env):
     ex, store, eng, msgs = env
     ex.now = ENTRY + 3 * HOUR_MS

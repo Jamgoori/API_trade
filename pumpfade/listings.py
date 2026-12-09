@@ -3,7 +3,8 @@
 Every poll compares the markets of Upbit KRW, Bithumb KRW and Binance spot USDT with what was seen before.
 A new market for a coin whose Binance USDT perp has traded for 30+ days becomes a listing event; once the market
 has its first trade, a short on the perp is scheduled for the start of the listing hour plus 30 minutes, or at once
-when the market opens (or is seen) later than that.
+when the market opens (or is seen) later than that. KRW listings whose kimchi premium at that first look is above +30%
+are skipped, and those at +10..30% are shorted 1.5x bigger (research README 54-56).
 The first poll only records the markets that already exist.
 """
 
@@ -44,6 +45,10 @@ class KrwVenue:
         first = min(int(datetime.fromisoformat(r["candle_date_time_utc"]).replace(tzinfo=timezone.utc).timestamp() * 1000)
                     for r in rows)
         return first, float(rows[0]["trade_price"])
+
+    def usdt_krw(self) -> float:
+        """Last KRW-USDT price on this exchange (the kimchi premium is measured against it)."""
+        return float(self._get("/v1/ticker", {"markets": "KRW-USDT"})[0]["trade_price"])
 
 
 class SpotVenue:
@@ -156,20 +161,25 @@ class ListingWatcher:
             row.update(status="skipped", reason="seen too long after the listing opened")
             self.store.save_listing(row)
             return
-        mismatch = self._price_mismatch(row, venue_px)
-        if mismatch:
-            row.update(status="skipped", reason=mismatch)
+        bad = self._price_check(row, venue, venue_px)
+        if bad:
+            row.update(status="skipped", reason=bad)
             self.store.save_listing(row)
+            self.notify(f"listing: {row['base']} opened on {row['venue']}; no short on {row['perp']}: {bad}")
             return
         planned = start // HOUR_MS * HOUR_MS + self.st.listing_entry_delay_minutes * MIN_MS
         row["entry_ms"] = max(planned, now // MIN_MS * MIN_MS)  # opened (or seen) after :30: short right away
         row["status"] = "scheduled"
         self.store.save_listing(row)
+        prem = row.get("premium")
+        size = self.st.listing_scale(prem) / self.st.listing_size_share
         self.notify(f"listing: {row['base']} opened on {row['venue']}; short {row['perp']} scheduled at "
-                    f"{time.strftime('%H:%M', time.gmtime(row['entry_ms'] / 1000))} UTC")
+                    f"{time.strftime('%H:%M', time.gmtime(row['entry_ms'] / 1000))} UTC"
+                    + (f" (kimchi premium {prem:+.0%}{f', size x{size:g}' if size != 1 else ''})" if prem is not None else ""))
 
-    def _price_mismatch(self, row: dict, venue_px: float | None) -> str:
-        """Guard against a different coin with the same ticker."""
+    def _price_check(self, row: dict, venue, venue_px: float | None) -> str:
+        """Skip reason, or "": a different coin with the same ticker, or a KRW listing whose kimchi premium at the
+        open is outside listing_premium_range (README 54-56). Sets row["premium"] for KRW listings."""
         if not venue_px:
             return ""
         bids, asks = self.fut.depth(row["perp"], 5)
@@ -178,10 +188,24 @@ class ListingWatcher:
         coin_usd = perp_px / mult
         if row["venue"] == "binance_spot":
             ok = abs(venue_px / coin_usd - 1) < 0.10
-        else:
+            return "" if ok else f"price mismatch ({row['venue']} {venue_px:.6g} vs perp {coin_usd:.6g})"
+        try:
+            usdt = venue.usdt_krw()
+        except Exception as exc:  # no KRW-USDT price: fall back to a fixed KRW-per-USD band
+            log.warning("KRW-USDT lookup failed on %s: %s", row["venue"], exc)
+            usdt = None
+        if not usdt:
             lo, hi = self.st.usdkrw_range
             ok = lo <= venue_px / coin_usd <= hi
-        return "" if ok else f"price mismatch ({row['venue']} {venue_px:.6g} vs perp {coin_usd:.6g})"
+            return "" if ok else f"price mismatch ({row['venue']} {venue_px:.6g} KRW vs perp {coin_usd:.6g} USD)"
+        prem = venue_px / (coin_usd * usdt) - 1
+        row["premium"] = prem
+        lo, hi = self.st.listing_premium_range
+        if prem > hi:
+            return f"kimchi premium {prem:+.0%} at the open (above {hi:+.0%})"
+        if prem < lo:
+            return f"price mismatch ({row['venue']} {venue_px:.6g} KRW vs perp {coin_usd:.6g} USD, {prem:+.0%})"
+        return ""
 
     def due(self, now: int) -> list[dict]:
         return [r for r in self.store.listings("scheduled") if r["entry_ms"] <= now]
