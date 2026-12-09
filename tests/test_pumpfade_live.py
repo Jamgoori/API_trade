@@ -343,6 +343,18 @@ def test_listing_entry_and_positions_the_bot_did_not_open(env):
     assert any("did not open" in m and "OTHERUSDT" in m for m in msgs)
 
 
+def test_listing_shorts_take_19_percent_when_main_signals_take_12(env):
+    ex, store, eng, msgs = env                       # equity $10,000, live fraction 12%
+    eng.open_listing(SYM, "upbit", ENTRY + 3 * HOUR_MS)
+    p = eng.book.all()[0]
+    assert p.margin == pytest.approx(1_900.0) and p.qty_target == pytest.approx(1_900.0 / 0.999, abs=1)
+    ex2 = FakeExchange()                              # the same account's main signal stays at 12%
+    eng2 = LiveEngine(ex2, FakePublic(), Store(eng.settings.db_path.with_name("m.sqlite")), eng.settings,
+                      clock=lambda: ex2.now)
+    eng2.open_signals([cand()], DAY)
+    assert eng2.book.all()[0].margin == pytest.approx(1_200.0)
+
+
 def test_a_coin_shorted_in_the_last_three_days_is_not_shorted_again(env):
     ex, store, eng, msgs = env
     ex.now = ENTRY + 3 * HOUR_MS

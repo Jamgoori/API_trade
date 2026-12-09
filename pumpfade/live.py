@@ -11,8 +11,8 @@ Listing rule: sell IOC within 0.3% of the best bid at the scheduled hour.
 Both:        as soon as anything is filled, a STOP_MARKET (+15%) and a TAKE_PROFIT_MARKET (−15%) closePosition
              algo order protect the whole position; after 48h the position is bought back at market.
              If the stop cannot be placed, the position is closed immediately.
-Risk:        12% of equity per signal (5% while starting), at most 90% of equity as margin; below −25% from the
-             equity peak the size drops to two thirds; at −35%, or when the last 100 trades average below −1.5%,
+Risk:        12% of equity per signal (5% while starting; listing shorts 19/12 of that, i.e. 19%), at most 90% of
+             equity as margin; below −25% from the equity peak the size drops to two thirds; at −35%, or when the last 100 trades average below −1.5%,
              new entries stop until `pumpfade live --resume`.
 """
 
@@ -258,7 +258,7 @@ class LiveEngine:
 
     def open_listing(self, symbol: str, venue: str, entry_ms: int) -> list[str]:
         day = entry_ms // DAY_MS - 1
-        margin, why = self._can_open(symbol, day, "listing")
+        margin, why = self._can_open(symbol, day, "listing", self.st.listing_size_share)
         if why:
             self.store.log_skip(day, BOOK, symbol, f"listing on {venue}: {why}")
             return [f"{symbol}: listing short skipped, {why}"]

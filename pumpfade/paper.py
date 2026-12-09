@@ -88,7 +88,7 @@ class PaperEngine:
                 self.store.log_skip(day, spec.name, symbol, f"listing on {venue}: already holding this coin")
                 continue
             equity = self.store.book_equity(spec.name, self.settings.start_equity)
-            margin = equity * self.settings.margin_fraction
+            margin = equity * self.settings.margin_fraction * self.st.listing_size_share
             if sum(lg.notional for lg in active) + margin > self.settings.max_margin_used * equity * (1 + 1e-9):
                 self.store.log_skip(day, spec.name, symbol, f"listing on {venue}: margin limit reached")
                 continue

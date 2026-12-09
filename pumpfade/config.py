@@ -41,6 +41,7 @@ class Strategy:
     # listing pumps (STRATEGY.md rule 2)
     listing_min_perp_age_days: int = 30
     listing_entry_delay_minutes: int = 30  # short this long after the listing's first hour starts (research README 45)
+    listing_size_share: float = 19 / 12    # listing shorts take this multiple of the per-signal size: 12% -> 19% (README 52)
     reentry_cooldown_hours: int = 72     # no new short on a coin shorted (filled) within this many hours
     listing_max_detect_delay_hours: int = 3  # a listing first seen later than this after it opened is ignored
     usdkrw_range: tuple[float, float] = (1100.0, 1800.0)  # sanity check that a KRW ticker is the same coin
